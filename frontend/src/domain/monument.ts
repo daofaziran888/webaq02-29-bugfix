@@ -41,14 +41,17 @@ export function monumentTypeStats(): Record<string, number> {
   return stats
 }
 
-/** 标石与控制点的匹配 */
+/** 标石与控制点的匹配（仅统计无歧义的有效关联） */
 export function monumentControlMatched(): { matched: number; unmatched: number } {
-  const monuments = listRows('monument')
+  const monuments = listRows('monument').filter(m => m.status === '已确认')
   const controls = listRows('control')
-  const controlPts = new Set(controls.map(c => String(c['点号'])))
   let matched = 0, unmatched = 0
   for (const m of monuments) {
-    if (controlPts.has(String(m['点号']))) matched++
+    const sameNo = controls.filter(c => String(c['点号']) === String(m['点号']))
+    const active = sameNo.filter(c => c.status === '已确认')
+    const withdrawn = sameNo.filter(c => c.status === '已撤回')
+    // 控制点撤回或存在同号补测登记时，旧标石不算有效匹配，不能自动关联
+    if (active.length === 1 && withdrawn.length === 0) matched++
     else unmatched++
   }
   return { matched, unmatched }
@@ -62,9 +65,10 @@ export function monumentByDateRange(start: string, end: string): EntryRow[] {
   })
 }
 
-/** 标石关联的控制点坐标 */
+/** 标石关联的控制点坐标（优先取当前有效的已确认控制点） */
 export function monumentControlCoords(pointNo: string): { x: number; y: number } | null {
-  const control = listRows('control').find(c => String(c['点号']) === pointNo)
+  const controls = listRows('control').filter(c => String(c['点号']) === pointNo)
+  const control = controls.find(c => c.status === '已确认') ?? controls[0]
   if (!control) return null
   const x = parseFloat(String(control['X坐标']))
   const y = parseFloat(String(control['Y坐标']))

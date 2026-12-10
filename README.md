@@ -7,6 +7,9 @@
 结果都持久化在浏览器 `localStorage` 里，刷新或重开浏览器都还在。dev server 已关掉自动打开页面，
 启动后按终端打印的地址手工打开。
 
+首载体积做了拆包：跨模块数据流分析与标石历史取证按需动态加载，首次打开模块工作台
+（如标石记录）时不传输这部分脚本，展开面板或进入历史取证时才拉取。
+
 ## 目录结构
 
 ```text
@@ -65,8 +68,14 @@ npm run build
 
 - 所有模块共享 `frontend/src/views/WorkbenchView.vue|tsx`，读写统一走
   `frontend/src/api/local-service.ts`。
-- 字段、状态、动作与流转目标集中在 `frontend/src/data/modules.ts`；示例数据在
-  `frontend/src/data/seed.ts`。
-- 状态流转由 `local-service.ts` 统一落盘，模块级字段校验和动作规则在
-  `frontend/src/domain/<模块>.ts`，共享页面不写业务判断。
+- 字段、状态、动作与流转目标集中在 `frontend/src/data/modules.ts`（`name` 与 `entity` 一致、
+  `actions` 与 `actionTargets` 键序一致，统一派生）；示例数据在 `frontend/src/data/seed.ts`
+  按同一套元数据生成。
+- 状态流转由 `local-service.ts` 统一落盘；字段校验和动作规则以 `modules.ts` 元数据为准，
+  各 `frontend/src/domain/<模块>.ts` 保留同规则的业务计算与统计函数，共享页面不写业务判断。
+- 跨模块数据流分析（`frontend/src/domain/cross-module.ts`）与标石历史取证
+  （`frontend/src/domain/monument-history.ts`、`frontend/src/views/MonumentHistoryPanel.vue`）
+  按需动态加载：展开跨模块面板或进入历史取证时才拉取对应脚本。
+- 标石与控制点的关联只认无歧义的有效登记：控制点撤回或存在同号补测登记时，旧标石不自动关联，
+  历史取证可查到旧标石当时对应的登记号、埋设日期与坐标，已办结数据不随另一份同号点改变。
 - 想回到初始数据：清掉浏览器里 `survey-field-desk:entries` 这一项，或调用 `resetModule(模块)`。

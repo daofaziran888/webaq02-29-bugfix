@@ -294,3 +294,17 @@ h2 {
 .output-summary { flex: 1; }
 .output-meta { font-size: 10px; color: var(--muted); white-space: nowrap; }
 .flow-more { font-size: 11px; color: var(--muted); text-align: center; margin: 6px 0 0; }
+/* 标石历史取证面板 */
+.history-panel { margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; background: #fff; }
+.history-head { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+.history-head h3 { margin: 0; font-size: 15px; }
+.history-picker { display: inline-flex; align-items: center; gap: 6px; }
+.history-picker select { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+.receipt { margin-top: 12px; }
+.receipt h4 { margin: 0 0 6px; font-size: 14px; }
+.receipt-verdict[data-can-start='yes'] { color: #16794c; font-weight: 600; }
+.receipt-verdict[data-can-start='no'] { color: #b3352b; font-weight: 600; }
+.receipt-warning { color: #9a6a00; }
+.receipt-messages { margin: 6px 0; padding-left: 18px; color: #4a5568; font-size: 13px; }
+.receipt-others { margin-top: 8px; font-size: 13px; color: #4a5568; }
+.other-item + .other-item { margin-left: 10px; }

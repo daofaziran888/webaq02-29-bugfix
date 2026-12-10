@@ -3,11 +3,12 @@
  * webaq02 关键链路断言测试
  * 测绘外业记录 — 真实浏览器性能剖析与拆包
  */
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
 
 // 需要在 window/localStorage 存在时模拟
 // 先导入数据模块确保 seed 可用
 import { listRows, allRows, saveRows } from '../data/local-store'
+import { SEED_ROWS } from '../data/seed'
 import type { EntryRow } from '../data/types'
 
 // 导入领域服务函数
@@ -45,6 +46,13 @@ import {
   executeAllFlows,
   crossModuleStats,
 } from '../domain/cross-module'
+
+// 标石历史取证与放样资格确认
+import {
+  monumentHistoryEvidence,
+  stakeoutConfirmation,
+  historyPointNos,
+} from '../domain/monument-history'
 
 /* ------------------------------------------------------------------ */
 /* 准备数据：确保 localStorage 有 seed 数据                          */
@@ -409,4 +417,145 @@ describe('领域服务导出完整性', () => {
       expect(snapshot.count).toBe(rows.length)
     })
   }
+})
+
+/* ================================================================== */
+/* 6. 同号点撤回/补测场景 — 标石 P4 资格核对与历史取证                 */
+/* ================================================================== */
+
+describe('标石 P4：控制点撤回与同号点补测登记', () => {
+  const AFFECTED = ['control', 'monument', 'review']
+  let savedRows: Record<string, EntryRow[]>
+
+  beforeEach(() => {
+    savedRows = Object.fromEntries(
+      AFFECTED.map(k => [k, JSON.parse(JSON.stringify(listRows(k)))]),
+    )
+  })
+  afterEach(() => {
+    for (const k of AFFECTED) saveRows(k, savedRows[k])
+  })
+
+  /** 播种 P4 场景：旧控制点撤回、同号点补测登记、旧标石曾作有效依据 */
+  function seedP4({ signed = true, relocated = true } = {}) {
+    saveRows('control', [
+      { id: 1, status: '已撤回', pending: false, abnormal: true, 点号: 'P4', X坐标: '1000.000', Y坐标: '2000.000', 登记编号: 'CONT-0001', 负责人: '张三', 生效版本: 'V1', 附注: '旧P4已撤回' },
+      { id: 2, status: '已确认', pending: false, abnormal: false, 点号: 'P4', X坐标: relocated ? '1050.000' : '1000.000', Y坐标: relocated ? '2100.000' : '2000.000', 登记编号: 'CONT-0002', 负责人: '李四', 生效版本: 'V2', 附注: '同号点补测登记' },
+    ])
+    saveRows('monument', [
+      { id: 1, status: '已确认', pending: false, abnormal: false, 点号: 'P4', 标石类型: '永久标石', 埋设日期: '2020-05-01', 登记编号: 'MONU-0001', 负责人: '张三', 生效版本: 'V1', 附注: '旧放样登记办结时的有效依据' },
+    ])
+    saveRows('review', signed
+      ? [{ id: 1, status: '已确认', pending: false, abnormal: false, 图幅编号: 'REVI-0001', 审查结论: '旧点 CONT-0001 重新校验签认，可用于既领界线', 审查人员: '王五', 登记编号: 'REVI-0001', 负责人: '王五', 生效版本: 'V1', 附注: '' }]
+      : [])
+  }
+
+  it('撤回后跨模块分析不再残留有效关联（不显示已标记控制点）', () => {
+    seedP4()
+    const outputs = flowMonumentControlBind()
+    const p4 = outputs.filter(o => o.summary.includes('P4'))
+    expect(p4.length).toBe(1)
+    expect(p4[0].status).not.toBe('linked')
+    expect(p4[0].summary).not.toContain('已标记控制点')
+    expect(p4[0].summary).toContain('不自动关联')
+    expect(p4[0].targetId).toBe(0)
+  })
+
+  it('当前领取不把旧标石自动关联到另一份同号点', () => {
+    seedP4()
+    const { matched, unmatched } = monument.monumentControlMatched()
+    expect(matched).toBe(0)
+    expect(unmatched).toBe(1)
+  })
+
+  it('历史取证查到旧标石实际对应的登记号、埋设日期和当时坐标', () => {
+    seedP4()
+    const evidence = monumentHistoryEvidence('P4')
+    expect(evidence.length).toBe(1)
+    expect(evidence[0].monumentRegNo).toBe('MONU-0001')
+    expect(evidence[0].buriedDate).toBe('2020-05-01')
+    expect(evidence[0].controlRegNo).toBe('CONT-0001')
+    expect(evidence[0].coords).toEqual({ x: 1000, y: 2000 })
+    expect(evidence[0].isCurrentControl).toBe(false)
+  })
+
+  it('已办结数据不随另一份同号点改变', () => {
+    seedP4()
+    const before = monumentHistoryEvidence('P4')
+    // 再补测一份同号点登记
+    saveRows('control', [...listRows('control'),
+      { id: 3, status: '已确认', pending: false, abnormal: false, 点号: 'P4', X坐标: '3000.000', Y坐标: '3000.000', 登记编号: 'CONT-0003', 负责人: '赵六', 生效版本: 'V3', 附注: '' }])
+    const after = monumentHistoryEvidence('P4')
+    expect(after).toEqual(before)
+  })
+
+  it('控制点确认回执：采用旧点核准结果可原编号继续旧界线', () => {
+    seedP4()
+    const receipt = stakeoutConfirmation('P4')
+    expect(receipt.canStart).toBe(true)
+    expect(receipt.adoptedRegNo).toBe('CONT-0001')
+    expect(receipt.adoptedCoords).toEqual({ x: 1000, y: 2000 })
+    expect(receipt.continueOriginalNumber).toBe(true)
+    // 迁建点坐标不在旧界线放样位置，采用前须暂停交绘图员核对
+    expect(receipt.pauseForDrafting).toBe(true)
+    // 两次作业不能一起标成已可开始
+    expect(receipt.operations.filter(o => o.ready).length).toBe(1)
+    expect(receipt.operations.find(o => o.kind === '旧界线继续')?.ready).toBe(true)
+    expect(receipt.operations.find(o => o.kind === '重核接受新线')?.ready).toBe(false)
+    // 另一份未采用记录仍可核对
+    expect(receipt.checkableOthers.map(o => o.regNo)).toContain('CONT-0002')
+  })
+
+  it('旧点未签认时资格暂停，本次不应领取放样', () => {
+    seedP4({ signed: false })
+    const receipt = stakeoutConfirmation('P4')
+    expect(receipt.canStart).toBe(false)
+    expect(receipt.adoptedControlId).toBe(0)
+    expect(receipt.operations.every(o => !o.ready)).toBe(true)
+  })
+
+  it('新点未迁建（坐标一致）时无需暂停交绘图员核对', () => {
+    seedP4({ relocated: false })
+    const receipt = stakeoutConfirmation('P4')
+    expect(receipt.pauseForDrafting).toBe(false)
+  })
+
+  it('无撤回历史且唯一有效控制点时按普通情况采用', () => {
+    saveRows('control', [
+      { id: 1, status: '已确认', pending: false, abnormal: false, 点号: 'P1', X坐标: '500.000', Y坐标: '600.000', 登记编号: 'CONT-0101', 负责人: '张三', 生效版本: 'V1', 附注: '' },
+    ])
+    saveRows('monument', [
+      { id: 1, status: '已确认', pending: false, abnormal: false, 点号: 'P1', 标石类型: '永久标石', 埋设日期: '2021-03-01', 登记编号: 'MONU-0101', 负责人: '张三', 生效版本: 'V1', 附注: '' },
+    ])
+    const outputs = flowMonumentControlBind()
+    const p1 = outputs.find(o => o.summary.includes('P1'))
+    expect(p1.status).toBe('linked')
+    expect(p1.summary).toContain('已标记控制点')
+    const receipt = stakeoutConfirmation('P1')
+    expect(receipt.canStart).toBe(true)
+    expect(receipt.adoptedRegNo).toBe('CONT-0101')
+  })
+
+  it('historyPointNos 覆盖标石与控制点出现过的点号', () => {
+    seedP4()
+    expect(historyPointNos()).toContain('P4')
+  })
+})
+
+/* ================================================================== */
+/* 7. 种子数据完整性 — 生成式种子与原始样例数据保持一致                */
+/* ================================================================== */
+
+describe('种子数据生成规则', () => {
+  it('关键样例值保持不变', () => {
+    expect(SEED_ROWS.control[0]['登记编号']).toBe('CONT-0001')
+    expect(SEED_ROWS.control[2]['点号']).toBe('控制点记样例3')
+    expect(SEED_ROWS.traverse[0]['测站编号']).toBe('TRAV-0001')
+    expect(SEED_ROWS.gnss.map(r => r['卫星数量'])).toEqual([10, 20, 30])
+    expect(SEED_ROWS.monument[1]['埋设日期']).toBe('2026-09-02')
+    expect(SEED_ROWS.monument[2]['标石类型']).toBe('标石记录样例3')
+    expect(SEED_ROWS.zone.map(r => r.status)).toEqual(['草稿', '待确认', '已确认'])
+    expect(SEED_ROWS.archive[0]['档案编号']).toBe('ARCH-0001')
+    expect(Object.keys(SEED_ROWS).length).toBe(18)
+  })
 })

@@ -31,9 +31,10 @@ export function domainSnapshot(rows: EntryRow[]) {
   }
 }
 
-/** 根据点号查询控制点坐标 */
+/** 根据点号查询控制点坐标（同号点多份登记时优先取当前有效的已确认记录） */
 export function getPointCoord(pointNo: string): { x: number; y: number } | null {
-  const pt = listRows('control').find(r => String(r['点号']) === pointNo)
+  const sameNo = listRows('control').filter(r => String(r['点号']) === pointNo)
+  const pt = sameNo.find(r => r.status === '已确认') ?? sameNo[0]
   if (!pt) return null
   const x = parseFloat(String(pt['X坐标']))
   const y = parseFloat(String(pt['Y坐标']))

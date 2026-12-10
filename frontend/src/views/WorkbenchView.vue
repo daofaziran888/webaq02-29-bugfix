@@ -6,6 +6,15 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
+        <button
+          v-if="meta.key === 'monument' || meta.key === 'control'"
+          class="btn"
+          data-testid="open-history"
+          type="button"
+          @click="toggleHistory"
+        >
+          {{ showHistory ? '收起历史取证' : '历史取证' }}
+        </button>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
@@ -14,6 +23,8 @@
         </button>
       </div>
     </header>
+
+    <MonumentHistoryPanel v-if="showHistory" />
 
     <div class="stat-row">
       <article v-for="item in stats" :key="item.label" class="stat-card">
@@ -129,7 +140,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 
 import {
   createEntry,
@@ -139,8 +150,13 @@ import {
   runAction as applyAction,
 } from '@/api/local-service'
 import type { EntryRow } from '@/data/types'
-import { executeAllFlows } from '@/domain/cross-module'
 import type { CrossModuleFlow } from '@/domain/cross-module'
+
+// 历史取证面板按需加载：首次看到本班标石登记时不传输这部分脚本，
+// 进入历史取证后再拉取，可继续核对历史已办放样对应的标石资料。
+const MonumentHistoryPanel = defineAsyncComponent(
+  () => import('@/views/MonumentHistoryPanel.vue'),
+)
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -153,6 +169,7 @@ const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
 const showCrossModule = ref(false)
+const showHistory = ref(false)
 
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
@@ -172,7 +189,9 @@ const statusSummary = computed(() =>
 // ----- 跨模块数据流面板 -----
 const allFlows = ref<CrossModuleFlow[]>([])
 
-function refreshCrossModule() {
+// 跨模块分析逻辑体积较大，展开面板时才动态加载，不占用首载传输量
+async function refreshCrossModule() {
+  const { executeAllFlows } = await import('@/domain/cross-module')
   allFlows.value = executeAllFlows()
 }
 
@@ -192,8 +211,12 @@ const relevantFlows = computed(() => {
 function toggleCrossModule() {
   showCrossModule.value = !showCrossModule.value
   if (showCrossModule.value && allFlows.value.length === 0) {
-    refreshCrossModule()
+    void refreshCrossModule()
   }
+}
+
+function toggleHistory() {
+  showHistory.value = !showHistory.value
 }
 // ---------------------------
 

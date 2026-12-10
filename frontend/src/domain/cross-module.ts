@@ -305,20 +305,59 @@ export function flowMonumentControlBind(): CrossModuleOutput[] {
   const outputs: CrossModuleOutput[] = []
 
   for (const mon of monuments) {
-    const matchedControl = controls.find(c =>
-      String(c['点号']) === String(mon['点号'])
-    )
-    outputs.push({
-      sourceModule: 'monument',
-      sourceId: Number(mon.id),
-      sourceField: '点号',
-      targetModule: 'control',
-      targetId: matchedControl ? Number(matchedControl.id) : 0,
-      summary: matchedControl
-        ? `标石 ${mon['点号']} (${mon['标石类型']}) 已标记控制点 ${matchedControl['点号']}， 埋设 ${mon['埋设日期']}`
-        : `标石 ${mon['点号']} 未匹配控制点记录`,
-      status: matchedControl ? 'linked' : 'unlinked',
-    })
+    const sameNo = controls.filter(c => String(c['点号']) === String(mon['点号']))
+    const active = sameNo.filter(c => c.status === '已确认')
+    const withdrawn = sameNo.filter(c => c.status === '已撤回')
+
+    if (active.length === 1 && withdrawn.length === 0) {
+      // 唯一有效控制点且无撤回历史：标石与控制点正常绑定
+      const ctl = active[0]
+      outputs.push({
+        sourceModule: 'monument',
+        sourceId: Number(mon.id),
+        sourceField: '点号',
+        targetModule: 'control',
+        targetId: Number(ctl.id),
+        summary: `标石 ${mon['点号']} (${mon['标石类型']}) 已标记控制点 ${ctl['点号']}， 埋设 ${mon['埋设日期']}`,
+        status: 'linked',
+      })
+    } else if (active.length === 1 && withdrawn.length > 0) {
+      // 控制点撤回后有同号点补测登记：旧标石资格对应旧登记，
+      // 不能自动关联到另一份同号点，需核对后确认
+      outputs.push({
+        sourceModule: 'monument',
+        sourceId: Number(mon.id),
+        sourceField: '点号',
+        targetModule: 'control',
+        targetId: 0,
+        summary: `标石 ${mon['点号']} (${mon['标石类型']}) 对应控制点已撤回，另有同号点 ${active[0]['登记编号']} 补测登记，资格待核，不自动关联`,
+        status: 'pending',
+      })
+    } else if (active.length > 1) {
+      // 多份有效同号控制点：需选定版本，不能自动绑定
+      outputs.push({
+        sourceModule: 'monument',
+        sourceId: Number(mon.id),
+        sourceField: '点号',
+        targetModule: 'control',
+        targetId: 0,
+        summary: `标石 ${mon['点号']} (${mon['标石类型']}) 对应 ${active.length} 份有效同号控制点，需选定采用版本`,
+        status: 'pending',
+      })
+    } else {
+      // 控制点已撤回（或无登记）：撤回后不再残留有效关联
+      outputs.push({
+        sourceModule: 'monument',
+        sourceId: Number(mon.id),
+        sourceField: '点号',
+        targetModule: 'control',
+        targetId: 0,
+        summary: withdrawn.length > 0
+          ? `标石 ${mon['点号']} (${mon['标石类型']}) 对应控制点 ${withdrawn[0]['登记编号']} 已撤回，无有效控制点记录`
+          : `标石 ${mon['点号']} 未匹配控制点记录`,
+        status: 'unlinked',
+      })
+    }
   }
   return outputs
 }
